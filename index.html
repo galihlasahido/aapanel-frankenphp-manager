@@ -53,6 +53,8 @@
 	.fp-mode-badge.m-waf_php { background: #fef3e2; color: #9a5b00; }
 	.fp-mode-badge.m-waf_proxy { background: #f3e8ff; color: #7c3aed; }
 	.fp-mode-badge.m-worker { background: #dcfce7; color: #15803d; margin-left: 4px; }
+	.fp-mode-badge.m-running { background: #dcfce7; color: #15803d; }
+	.fp-mode-badge.m-stopped { background: #fee2e2; color: #b91c1c; }
 
 	/* security tab */
 	.fp-cat-badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: #fdeceb; color: #c0362c; white-space: nowrap; }
@@ -438,6 +440,8 @@
 			confirm_uninstall_warning: 'Uninstall FrankenPHP completely? This removes the service, binary, and ALL domain configuration (WAF, load balancer, worker mode, etc.) from this server - CANNOT be undone. Project files in the document root are NOT deleted.',
 			confirm_uninstall_btn: 'Yes, uninstall', uninstalling: 'Uninstalling...',
 			confirmation_title: 'Confirmation', deleting: 'Deleting...', domain_required: 'Domain is required',
+			confirm_stop_domain: 'Stop domain "{domain}"? Visitors to this domain will see a 503 until it is started again. Other domains keep running normally.',
+			stopping: 'Stopping...', starting: 'Starting...', site_status_running: 'Running', site_status_stopped: 'Stopped', site_status_col: 'Status',
 			about_plugin_desc: 'FrankenPHP Manager manages FrankenPHP (Caddy + embedded PHP) as a standalone service on this server, complete with WAF (Coraza / OWASP CRS), load balancer, and per-domain CC Defense protection &mdash; separate from any existing Nginx configuration/sites.',
 			range_today: 'Today', range_7d: '7 Days', range_30d: '30 Days', range_all: 'All Time',
 			status_2xx_label: '2xx (success)', status_3xx_label: '3xx (redirect)',
@@ -680,6 +684,8 @@
 			confirm_uninstall_warning: 'Uninstall FrankenPHP sepenuhnya? Ini menghapus service, binary, dan SEMUA konfigurasi domain (WAF, load balancer, worker mode, dll) dari server ini - TIDAK BISA dibatalkan. File project di document root tidak ikut terhapus.',
 			confirm_uninstall_btn: 'Ya, uninstall', uninstalling: 'Meng-uninstall...',
 			confirmation_title: 'Konfirmasi', deleting: 'Menghapus...', domain_required: 'Domain wajib diisi',
+			confirm_stop_domain: 'Hentikan domain "{domain}"? Pengunjung domain ini akan melihat 503 sampai dijalankan lagi. Domain lain tetap jalan seperti biasa.',
+			stopping: 'Menghentikan...', starting: 'Menjalankan...', site_status_running: 'Jalan', site_status_stopped: 'Berhenti', site_status_col: 'Status',
 			about_plugin_desc: 'FrankenPHP Manager mengelola FrankenPHP (Caddy + PHP embedded) sebagai service mandiri di server ini, lengkap dengan WAF (Coraza / OWASP CRS), load balancer, dan proteksi CC Defense per domain &mdash; terpisah dari konfigurasi Nginx/situs lain yang sudah ada.',
 			range_today: 'Hari ini', range_7d: '7 Hari', range_30d: '30 Hari', range_all: 'Semua Waktu',
 			status_2xx_label: '2xx (sukses)', status_3xx_label: '3xx (redirect)',
@@ -1557,13 +1563,19 @@
 			var url = 'https://' + s.domain + '/';
 			var domEsc = s.domain.replace(/'/g, "\\'");
 			var target = s.mode === 'waf_proxy' ? (s.backends || []).join(', ') : s.root;
+			var running = s.enabled !== false;
 			return '<tr>' +
 				'<td class="fp-domain-cell">' + fpEsc(s.domain) + '</td>' +
+				'<td><span class="fp-mode-badge ' + (running ? 'm-running' : 'm-stopped') + '">' + fpT(running ? 'site_status_running' : 'site_status_stopped') + '</span></td>' +
 				'<td><span class="fp-mode-badge ' + fpModeClass(s.mode) + '">' + fpModeLabel(s.mode) + '</span>' +
 				(s.worker_enabled ? ' <span class="fp-mode-badge m-worker">' + fpT('worker_mode_badge') + ' (' + fpT(s.worker_type === 'standalone' ? 'worker_type_standalone' : 'worker_type_embedded') + ')</span>' : '') + '</td>' +
 				'<td>' + fpEsc(target) + '</td>' +
 				'<td><a class="btlink" href="' + url + '" target="_blank">' + fpEsc(s.domain) + '</a></td>' +
 				'<td class="fp-actions">' +
+				(running ?
+					'<a href="javascript:fpStopSite(\'' + domEsc + '\')" class="btlink">' + fpT('stop') + '</a>' :
+					'<a href="javascript:fpStartSite(\'' + domEsc + '\')" class="btlink">' + fpT('start') + '</a>') +
+				' &nbsp;|&nbsp; ' +
 				'<a href="javascript:fpEditSiteDialog(\'' + domEsc + '\')" class="btlink">' + fpT('edit') + '</a> &nbsp;|&nbsp; ' +
 				'<a href="javascript:fpRemoveSite(\'' + domEsc + '\')" class="btlink">' + fpT('delete_') + '</a>' +
 				'</td>' +
@@ -1576,7 +1588,7 @@
 			'<button class="btn btn-success btn-sm" onclick="fpAddSiteDialog()">' + fpT('add_domain_btn') + '</button>' +
 			'</div>' +
 			(sites.length ?
-				'<div class="fp-table-wrap"><table class="fp-table"><thead><tr><th>' + fpT('domain') + '</th><th>' + fpT('mode') + '</th><th>' + fpT('root_backend') + '</th><th>URL</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+				'<div class="fp-table-wrap"><table class="fp-table"><thead><tr><th>' + fpT('domain') + '</th><th>' + fpT('site_status_col') + '</th><th>' + fpT('mode') + '</th><th>' + fpT('root_backend') + '</th><th>URL</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
 				: '<div class="fp-table-wrap"><div class="fp-empty">' + fpT('no_domain_registered_click') + '</div></div>') +
 			'<div style="margin-top:10px;" class="fp-hint">' + fpT('ssl_auto_hint') + '</div>';
 
@@ -2778,6 +2790,27 @@
 			layer.close(loadT);
 			layer.msg(r.msg, { icon: r.status ? 1 : 2, time: 5000 });
 			if (r.status) { fpState = r; fpActiveTab = 'domains'; fpRenderManage(); }
+		});
+	}
+
+	function fpStopSite(domain) {
+		layer.confirm(fpT('confirm_stop_domain').replace('{domain}', domain), { icon: 3, title: fpT('confirmation_title') }, function (idx) {
+			layer.close(idx);
+			var loadT = layer.msg(fpT('stopping'), { icon: 16, time: 0 });
+			fpAjaxPost('StopSite', { domain: domain }, function (r) {
+				layer.close(loadT);
+				layer.msg(r.msg, { icon: r.status ? 1 : 2 });
+				if (r.status) { fpState = r; fpRenderManage(); }
+			});
+		});
+	}
+
+	function fpStartSite(domain) {
+		var loadT = layer.msg(fpT('starting'), { icon: 16, time: 0 });
+		fpAjaxPost('StartSite', { domain: domain }, function (r) {
+			layer.close(loadT);
+			layer.msg(r.msg, { icon: r.status ? 1 : 2 });
+			if (r.status) { fpState = r; fpRenderManage(); }
 		});
 	}
 

@@ -299,6 +299,11 @@ class frankenphp_main:
             "no_log_for_domain": "(no log for this domain yet - it hasn't received any requests)",
             "config_saved_restarted": "Configuration saved, service restarted",
             "domain_config_updated": "Configuration for domain {domain} updated & service restarted",
+            "site_stopped": "Domain {domain} stopped (other domains keep running)",
+            "site_started": "Domain {domain} started",
+            "site_already_stopped": "Domain {domain} is already stopped",
+            "site_already_started": "Domain {domain} is already running",
+            "site_stopped_response": "This site has been stopped from the panel.",
             "php_config_saved_restarted": "PHP configuration saved, service restarted",
             "lang_invalid": "Unknown language: {lang}",
             "lang_saved": "Language saved",
@@ -430,6 +435,11 @@ class frankenphp_main:
             "no_log_for_domain": "(belum ada log untuk domain ini - belum pernah menerima request)",
             "config_saved_restarted": "Konfigurasi disimpan, service di-restart",
             "domain_config_updated": "Konfigurasi domain {domain} diperbarui & service di-restart",
+            "site_stopped": "Domain {domain} dihentikan (domain lain tetap jalan seperti biasa)",
+            "site_started": "Domain {domain} dijalankan kembali",
+            "site_already_stopped": "Domain {domain} memang sudah dihentikan",
+            "site_already_started": "Domain {domain} memang sudah jalan",
+            "site_stopped_response": "Situs ini sedang dihentikan dari panel.",
             "php_config_saved_restarted": "Konfigurasi PHP disimpan, service di-restart",
             "lang_invalid": "Bahasa tidak dikenal: {lang}",
             "lang_saved": "Bahasa disimpan",
@@ -1312,7 +1322,27 @@ class frankenphp_main:
         credentials = "".join("\t\t%s %s\n" % (u["username"], u["hash"]) for u in users)
         return "%s\tbasic_auth %sargon2id%s {\n%s\t}\n" % (prefix, matcher, realm_arg, credentials)
 
+    def _stopped_site_block(self, s):
+        # A domain toggled off from the panel (StopSite) - this replaces its
+        # ENTIRE block (no php_server/reverse_proxy/WAF/basic_auth at all),
+        # so a stopped site can't still leak app behavior while "off". Every
+        # other domain's block is untouched, and _apply_caddyfile reloads
+        # rather than restarts the shared FrankenPHP process, so no other
+        # site is interrupted by stopping this one.
+        body = "\theader -Server\n"
+        if self._is_ipv4_address(s.get("domain", "")):
+            # Same reasoning as the normal block below: automatic HTTPS
+            # can't issue a cert for a bare IP, so this still needs its own
+            # internal cert or a plain-IP "site" would fail TLS entirely
+            # even while stopped.
+            body += "\ttls internal\n"
+        body += "\trespond %s 503\n" % self._quote_caddy_arg(self._t("site_stopped_response"))
+        body += "\tlog {\n\t\toutput file %s/logs/access-%s.log\n\t}\n" % (self.__install_dir, s["domain"])
+        return "%s {\n%s}\n" % (s["domain"], body)
+
     def _site_block(self, s):
+        if not s.get("enabled", True):
+            return self._stopped_site_block(s)
         mode = s.get("mode", "php")
         body = "\theader -Server\n"
         if self._is_ipv4_address(s.get("domain", "")):
@@ -2028,7 +2058,13 @@ class frankenphp_main:
 
         force_https = str(get.force_https).strip() == "1" if 'force_https' in get else False
 
-        site = {"domain": domain, "mode": mode, "email": email, "force_https": force_https}
+        # enabled is deliberately NOT a form field (see StartSite/StopSite) - it's
+        # a separate quick-toggle action, carried over untouched on every normal
+        # save so editing a site's config can never silently start a stopped one
+        # back up (or vice versa). New sites default to enabled.
+        enabled = bool((existing or {}).get("enabled", True))
+
+        site = {"domain": domain, "mode": mode, "email": email, "force_https": force_https, "enabled": enabled}
 
         # Basic Auth berlaku di semua mode (php / php+WAF / proxy) - gerbangnya di depan
         # apa pun yang melayani situs itu.
@@ -2531,6 +2567,60 @@ class frankenphp_main:
         result["msg"] = self._t("site_removed", domain=domain)
         result["status"] = True
         return result
+
+    def _set_site_enabled(self, get, enabled):
+        """Shared body of StartSite/StopSite - toggles ONE domain's block in the
+        shared Caddyfile and reloads (not restarts) FrankenPHP, so every other
+        domain being served by this same process keeps running the whole time.
+        A standalone worker unit (if this site has one) is stopped/started
+        alongside it, but never removed - StartSite brings the exact same
+        process back rather than regenerating its unit file."""
+        if not self._is_installed():
+            return public.ReturnMsg(False, self._t("not_installed"))
+        domain = get.domain.strip() if 'domain' in get else ""
+
+        cfg = self._get_config()
+        sites = cfg.get("sites", [])
+        idx = next((i for i, s in enumerate(sites) if s["domain"] == domain), None)
+        if idx is None:
+            return public.ReturnMsg(False, self._t("domain_not_found", domain=domain))
+
+        site = sites[idx]
+        already = bool(site.get("enabled", True)) == enabled
+        if already:
+            key = "site_already_started" if enabled else "site_already_stopped"
+            result = self.GetServerStatus(get)
+            result["msg"] = self._t(key, domain=domain)
+            result["status"] = True
+            return result
+
+        new_site = dict(site)
+        new_site["enabled"] = enabled
+        candidate_sites = list(sites)
+        candidate_sites[idx] = new_site
+
+        ok, err = self._apply_caddyfile(candidate_sites, cfg.get("port", 8080), cfg.get("root"))
+        if not ok:
+            return public.ReturnMsg(False, err)
+
+        if site.get("worker_type") == "standalone":
+            unit_name = self._worker_unit_name(domain)
+            action = "start" if enabled else "stop"
+            public.ExecShell("systemctl %s %s >/dev/null 2>&1" % (action, unit_name))
+
+        cfg["sites"] = candidate_sites
+        public.WriteFile(self.__config_file, json.dumps(cfg))
+
+        result = self.GetServerStatus(get)
+        result["msg"] = self._t("site_started" if enabled else "site_stopped", domain=domain)
+        result["status"] = True
+        return result
+
+    def StartSite(self, get):
+        return self._set_site_enabled(get, True)
+
+    def StopSite(self, get):
+        return self._set_site_enabled(get, False)
 
     # ---- logs ----
 
