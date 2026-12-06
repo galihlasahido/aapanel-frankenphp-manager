@@ -88,6 +88,47 @@ Both need a worker script implementing FrankenPHP's [worker protocol](https://fr
 - Overview dashboard, per-domain traffic stats, attack map by country (GeoIP, DB-IP data), request log.
 - Searchable/paginated WAF event log — filter by IP, time range, or the block reference ID mentioned above.
 
+## Automation: never edit the Caddyfile by hand
+
+The plugin owns `/www/server/frankenphp/Caddyfile`. Every save rebuilds the whole file from
+`config.json` - including the unattended saves made by the CC Defense timer - so a block added by
+hand, by a script or by an AI agent disappears on the next save, and the site's certificate goes
+with it. Scripts and agents must go through the CLI instead:
+
+```bash
+fpm-site list
+fpm-site add example.com --mode waf_proxy --backend 127.0.0.1:9000 --no-waf --max-body 5MB --dry-run
+fpm-site add example.com --mode waf_proxy --backend 127.0.0.1:9000 --no-waf --max-body 5MB
+fpm-site update example.com --max-body 10MB      # every other field stays as it is
+fpm-site remove example.com --yes
+fpm-site status                                  # exit code 1 if manual edits were found
+```
+
+`--dry-run` validates the result with FrankenPHP and prints the Caddyfile diff without changing
+anything. The CLI calls the same functions as the panel, so the same validation applies.
+
+**Who can call it.** The CLI has no network listener and no token: it runs only on the server
+itself and only as root (`/usr/local/bin/fpm-site` -> `fpm_cli.py` in the root-owned plugin
+directory). The same operations from the browser stay behind the aaPanel login. Each change made
+through the CLI is appended to `/var/log/frankenphp-manager-cli.log`.
+
+**What keeps writers from overwriting each other.**
+
+- *One lock.* Panel saves, the CLI and the CC Defense timer take the same file lock
+  (`/run/lock/frankenphp-manager.lock`) around read -> build -> apply -> save, and re-read
+  `config.json` inside it. The timer scans outside the lock and only merges its result inside.
+- *Atomic writes.* `config.json` and the Caddyfile are written to a temp file and renamed.
+- *Unreadable config = no save.* If `config.json` exists but does not parse, every save is
+  refused instead of starting from an empty site list.
+- *Manual-edit guard.* The plugin records the hash of the Caddyfile it last wrote. If the file on
+  disk is neither that nor what `config.json` would generate, the save is refused, a copy is kept
+  as `Caddyfile.unmanaged-<hash>`, and the panel shows a banner naming the blocks. Register those
+  sites properly, then discard the edits from the banner or with
+  `fpm-site resolve-drift --discard-manual-edits`.
+- *Config-only fields survive panel saves.* `skip_waf`, `max_body_size`, `tls_cert`, `tls_key`,
+  `force_http1` and `root_redirect` are carried over when a site is saved from the panel (and can be set from the
+  CLI).
+
 ## Installation
 
 Copy this directory to `/www/server/panel/plugin/frankenphp/` on your aaPanel server, then restart the aaPanel service so it picks up the new plugin. Open it from the aaPanel plugin list and click **Install FrankenPHP**.

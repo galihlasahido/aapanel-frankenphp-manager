@@ -347,6 +347,13 @@ if __name__ == "__main__":
 PYEOF
     chmod +x "$install_dir/stats_collect.py"
 
+    # CLI khusus root untuk skrip/agen (lihat README: "never edit the Caddyfile by hand").
+    # Menunjuk ke direktori plugin milik root, BUKAN ke $install_dir yang chown www:www.
+    if [ -f /www/server/panel/plugin/frankenphp/fpm_cli.py ]; then
+        chmod 755 /www/server/panel/plugin/frankenphp/fpm_cli.py
+        ln -sf /www/server/panel/plugin/frankenphp/fpm_cli.py /usr/local/bin/fpm-site
+    fi
+
     log "Memasang logrotate untuk access log..."
     cat > /etc/logrotate.d/frankenphp <<EOF
 $install_dir/logs/access*.log {

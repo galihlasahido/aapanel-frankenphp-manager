@@ -1263,6 +1263,7 @@
 			'<button class="btn btn-primary btn-sm" onclick="fpControl(\'RestartService\')">' + fpT('restart') + '</button>' +
 			'</div>' +
 			'</div>' +
+			fpDriftBannerHtml(d.caddyfile_drift) +
 			'<div class="fp-content-panel" id="fp_panel_overview"></div>' +
 			'<div class="fp-content-panel" id="fp_panel_domains" style="display:none"></div>' +
 			'<div class="fp-content-panel" id="fp_panel_security" style="display:none"></div>' +
@@ -3071,6 +3072,41 @@
 	}
 
 	// ---------------- service control / settings ----------------
+
+	// Caddyfile diedit di luar plugin: semua penyimpanan ditolak sampai operator memutuskan.
+	var fpDriftText = {
+		en: { title: 'Caddyfile was edited outside this plugin', body: 'Saving is blocked so those edits are not erased.', extra: 'Not in config.json', missing: 'Missing from the file', copy: 'Copy kept at', view: 'View diff', discard: 'Discard manual edits', confirm: 'Discard the manual edits and rebuild the Caddyfile from config.json? A copy is kept on the server.' },
+		id: { title: 'Caddyfile diedit di luar plugin ini', body: 'Penyimpanan diblokir supaya editan itu tidak terhapus.', extra: 'Tidak ada di config.json', missing: 'Hilang dari berkas', copy: 'Salinan disimpan di', view: 'Lihat diff', discard: 'Buang editan manual', confirm: 'Buang editan manual dan bangun ulang Caddyfile dari config.json? Salinannya tetap disimpan di server.' }
+	};
+	function fpDriftT(k) { return (fpDriftText[fpLang] || fpDriftText.en)[k]; }
+	function fpDriftBannerHtml(drift) {
+		if (!drift) return '';
+		return '<div style="margin:0 0 12px;padding:10px 14px;border-radius:8px;background:var(--fp-warning-bg);color:var(--fp-warning);font-size:12px;line-height:1.6">' +
+			'<b>' + fpDriftT('title') + '</b> - ' + fpDriftT('body') + '<br>' +
+			fpDriftT('extra') + ': <code>' + fpEsc((drift.unmanaged || []).join(', ') || '-') + '</code> &middot; ' +
+			fpDriftT('missing') + ': <code>' + fpEsc((drift.missing || []).join(', ') || '-') + '</code><br>' +
+			fpDriftT('copy') + ' <code>' + fpEsc(drift.backup) + '</code> ' +
+			'<button class="btn btn-default btn-xs" onclick="fpDriftView()">' + fpDriftT('view') + '</button> ' +
+			'<button class="btn btn-danger btn-xs" onclick="fpDriftResolve()">' + fpDriftT('discard') + '</button>' +
+			'</div>';
+	}
+	function fpDriftView() {
+		fpAjaxGet('GetCaddyfileDrift', function (r) {
+			layer.open({ type: 1, title: fpDriftT('view'), area: ['760px', '520px'], shadeClose: true,
+				content: '<pre style="margin:0;padding:12px;font-size:11px;white-space:pre;overflow:auto;height:100%">' + fpEsc(r.diff || r.msg || '') + '</pre>' });
+		});
+	}
+	function fpDriftResolve() {
+		layer.confirm(fpDriftT('confirm'), { icon: 3, title: fpDriftT('discard') }, function (idx) {
+			layer.close(idx);
+			var loadT = layer.msg(fpT('processing'), { icon: 16, time: 0 });
+			fpAjaxPost('ResolveCaddyfileDrift', { confirm: 1 }, function (r) {
+				layer.close(loadT);
+				layer.msg(r.msg, { icon: r.status ? 1 : 2, time: 6000 });
+				fpAjaxGet('CheckInstalled', function (d) { if (d.installed) { fpState = d; fpRenderManage(); } });
+			});
+		});
+	}
 
 	function fpControl(action) {
 		var loadT = layer.msg(fpT('processing'), { icon: 16, time: 0 });

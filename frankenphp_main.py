@@ -1,6 +1,7 @@
 #!/usr/bin/python
 # coding: utf-8
 import sys, os, json, time, re, sqlite3, socket, ipaddress, subprocess
+import fcntl, hashlib, functools, threading, contextlib, difflib
 
 os.chdir("/www/server/panel")
 sys.path.append("class/")
@@ -140,6 +141,31 @@ fi
 php_run "$@"
 '''
 
+class _ConfigBusy(Exception):
+    """Another writer held the config lock for longer than the timeout."""
+
+
+def _locked(fn):
+    """Serialize one whole read-modify-write of config.json + Caddyfile.
+
+    Every mutating entry point reads config.json, builds a candidate, applies
+    the Caddyfile and writes config.json back. Without a lock two writers (a
+    panel save, the CLI, the CC Defense timer) each start from their own
+    snapshot and the slower one silently undoes the other. The read happens
+    inside the wrapped method, so it always sees the latest saved state.
+    """
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        try:
+            with self._config_lock():
+                if not self._config_parse_ok():
+                    return public.ReturnMsg(False, self._t("config_unreadable"))
+                return fn(self, *args, **kwargs)
+        except _ConfigBusy:
+            return public.ReturnMsg(False, self._t("config_busy"))
+    return wrapper
+
+
 class frankenphp_main:
     __install_dir = "/www/server/frankenphp"
     __bin = __install_dir + "/bin/frankenphp"
@@ -149,6 +175,19 @@ class frankenphp_main:
     __admin_socket = __install_dir + "/run/admin.sock"
     __config_file = __install_dir + "/config.json"
     __caddyfile = __install_dir + "/Caddyfile"
+    # Kunci antar-proses untuk semua penulis config.json/Caddyfile (panel, CLI, timer).
+    # Sengaja di /run/lock (milik root), bukan di install dir yang chown www:www -
+    # situs yang jebol tidak boleh bisa menahan kunci ini.
+    __lock_file = "/run/lock/frankenphp-manager.lock"
+    __lock_timeout = 45
+    __lock_thread = threading.RLock()
+    __lock_depth = 0
+    __lock_fd = None
+    # sha256 Caddyfile terakhir yang DITULIS plugin ini - dasar deteksi edit manual.
+    __caddyfile_hash_file = __install_dir + "/data/caddyfile.sha256"
+    # Field situs yang tidak ada di formulir panel; dibawa apa adanya di setiap simpan.
+    __config_only_keys = ("skip_waf", "max_body_size", "tls_cert", "tls_key", "force_http1", "root_redirect")
+    __body_size_re = re.compile(r'^[0-9]{1,6}(B|KB|MB|GB|kb|mb|gb)$')
     __install_log = "/tmp/frankenphp_install.log"
     __plugin_dir = "/www/server/panel/plugin/frankenphp"
     __service = "frankenphp"
@@ -293,6 +332,15 @@ class frankenphp_main:
             "http_method_unsupported": "Unsupported HTTP method: {value}",
             "upload_filter_entry_invalid": "Invalid entry: '{value}' (must be an extension like 'php' or a MIME type like 'image/jpeg')",
             "config_invalid_not_applied": "Invalid configuration, changes NOT applied: {detail}",
+            "config_busy": "Another configuration change is still running. Nothing was changed - try again in a moment.",
+            "config_unreadable": "config.json exists but cannot be parsed. Nothing was changed - saving now would wipe every site. Restore it from a backup first.",
+            "caddyfile_drift": "The Caddyfile was edited outside this plugin, changes NOT applied (saving would erase those edits). Not in config.json: {extra}. Missing from the file: {missing}. A copy was kept at {backup}. Register the sites through the panel or the CLI, then resolve the drift.",
+            "drift_none": "No manual edits found - the Caddyfile matches what this plugin wrote.",
+            "drift_resolved": "Manual edits discarded (copy kept at {backup}); the Caddyfile was rebuilt from config.json.",
+            "drift_confirm_required": "Pass confirm=1 to discard the manual edits.",
+            "body_size_invalid": "Invalid max body size: {value} (examples: 5MB, 512KB)",
+            "tls_file_not_found": "TLS file not found: {path}",
+            "root_redirect_invalid": "Invalid root redirect path: {value}",
             "site_added": "Domain {domain} added. Caddy will automatically request a Let's Encrypt certificate (make sure this domain's DNS already points to the server & ports 80/443 are open).",
             "site_added_ip": "IP {domain} added. HTTPS uses a self-signed certificate (browsers will show an untrusted-certificate warning until you install the Caddy root CA, or just use HTTP).",
             "site_removed": "Domain {domain} removed from FrankenPHP (files in the document root were not deleted)",
@@ -429,6 +477,15 @@ class frankenphp_main:
             "http_method_unsupported": "Method HTTP tidak didukung: {value}",
             "upload_filter_entry_invalid": "Format entry tidak valid: '{value}' (harus ekstensi seperti 'php' atau MIME type seperti 'image/jpeg')",
             "config_invalid_not_applied": "Konfigurasi tidak valid, perubahan TIDAK diterapkan: {detail}",
+            "config_busy": "Perubahan konfigurasi lain masih berjalan. Tidak ada yang diubah - coba lagi sebentar.",
+            "config_unreadable": "config.json ada tapi tidak bisa dibaca. Tidak ada yang diubah - menyimpan sekarang akan menghapus semua situs. Pulihkan dulu dari cadangan.",
+            "caddyfile_drift": "Caddyfile diedit di luar plugin ini, perubahan TIDAK diterapkan (menyimpan akan menghapus editan itu). Tidak ada di config.json: {extra}. Hilang dari berkas: {missing}. Salinan disimpan di {backup}. Daftarkan situsnya lewat panel atau CLI, lalu selesaikan drift-nya.",
+            "drift_none": "Tidak ada editan manual - Caddyfile sama dengan yang ditulis plugin ini.",
+            "drift_resolved": "Editan manual dibuang (salinan di {backup}); Caddyfile dibangun ulang dari config.json.",
+            "drift_confirm_required": "Kirim confirm=1 untuk membuang editan manual.",
+            "body_size_invalid": "Ukuran body maksimum tidak valid: {value} (contoh: 5MB, 512KB)",
+            "tls_file_not_found": "Berkas TLS tidak ditemukan: {path}",
+            "root_redirect_invalid": "Path root redirect tidak valid: {value}",
             "site_added": "Domain {domain} ditambahkan. Caddy akan otomatis minta sertifikat Let's Encrypt (pastikan DNS domain ini sudah mengarah ke server & port 80/443 terbuka).",
             "site_added_ip": "IP {domain} ditambahkan. HTTPS pakai sertifikat self-signed (browser bakal nampilin peringatan cert tidak terpercaya kecuali root CA Caddy diinstall, atau pakai HTTP saja).",
             "site_removed": "Domain {domain} dihapus dari FrankenPHP (file di document root tidak dihapus)",
@@ -735,7 +792,10 @@ class frankenphp_main:
             check = public.ExecShell("ss -tln 2>/dev/null | grep ':%s '" % port)
             return not (check and check[0] and str(port) in check[0])
 
-        if prefer and is_free(int(prefer)):
+        # Port lama dipertahankan selama tidak dipakai domain LAIN. Dulu ikut dicek ke OS,
+        # padahal yang sedang mendengarkan di port itu adalah worker situs ini sendiri -
+        # jadi setiap simpan ulang memindahkan port-nya, kebalikan dari maksud `prefer`.
+        if prefer and int(prefer) not in used:
             return int(prefer)
         start, end = self.__worker_port_range
         for port in range(start, end + 1):
@@ -809,6 +869,132 @@ class frankenphp_main:
             return 0
         return round((1 - (idle2 - idle1) / dt) * 100, 1)
 
+    @contextlib.contextmanager
+    def _config_lock(self):
+        """Kunci eksklusif untuk satu siklus baca-ubah-tulis. Reentrant dalam satu proses."""
+        cls = frankenphp_main
+        if not cls.__lock_thread.acquire(timeout=cls.__lock_timeout):
+            raise _ConfigBusy()
+        try:
+            if cls.__lock_depth == 0:
+                fd = os.open(cls.__lock_file, os.O_CREAT | os.O_RDWR, 0o600)
+                deadline = time.time() + cls.__lock_timeout
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        if time.time() >= deadline:
+                            os.close(fd)
+                            raise _ConfigBusy()
+                        time.sleep(0.2)
+                cls.__lock_fd = fd
+            cls.__lock_depth += 1
+            try:
+                yield
+            finally:
+                cls.__lock_depth -= 1
+                if cls.__lock_depth == 0 and cls.__lock_fd is not None:
+                    try:
+                        fcntl.flock(cls.__lock_fd, fcntl.LOCK_UN)
+                    finally:
+                        os.close(cls.__lock_fd)
+                        cls.__lock_fd = None
+        finally:
+            cls.__lock_thread.release()
+
+    def _config_parse_ok(self):
+        """False kalau config.json ADA tapi rusak. _get_config() mengembalikan default
+        kosong pada kasus itu, dan penyimpanan berikutnya akan menulis nol situs."""
+        if not os.path.exists(self.__config_file):
+            return True
+        try:
+            with open(self.__config_file, "r") as f:
+                return isinstance(json.load(f), dict)
+        except Exception:
+            return False
+
+    def _atomic_write(self, path, content):
+        """Tulis lewat berkas sementara + rename, supaya pembaca tidak pernah melihat
+        berkas setengah jadi dan crash di tengah tidak meninggalkan berkas terpotong."""
+        tmp = "%s.tmp.%d" % (path, os.getpid())
+        with open(tmp, "w") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            st = os.stat(path)
+            os.chown(tmp, st.st_uid, st.st_gid)
+            os.chmod(tmp, st.st_mode & 0o777)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+
+    def _save_config(self, cfg):
+        if getattr(self, "_dry_run", False):
+            return
+        self._atomic_write(self.__config_file, json.dumps(cfg))
+
+    @staticmethod
+    def _sha256(text):
+        return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+    @staticmethod
+    def _caddyfile_site_addresses(content):
+        """Alamat blok situs tingkat-atas (baris tanpa indentasi yang diakhiri '{')."""
+        out = set()
+        for line in content.splitlines():
+            if not line or line[0] in " \t#}" or not line.rstrip().endswith("{"):
+                continue
+            addr = line.rstrip()[:-1].strip()
+            if addr:
+                out.update(a.strip() for a in addr.split(",") if a.strip())
+        return out
+
+    def _caddyfile_drift(self):
+        """None kalau Caddyfile di disk masih buatan plugin; dict rinciannya kalau tidak.
+
+        Dua pembanding, dan cukup salah satu cocok: (1) hash yang dicatat saat terakhir
+        menulis, (2) hasil bangun ulang dari config.json yang tersimpan. (1) tahan terhadap
+        upgrade plugin yang mengubah keluaran generator; (2) menutup instalasi lama yang
+        belum punya catatan hash.
+        """
+        try:
+            with open(self.__caddyfile, "r") as f:
+                disk = f.read()
+        except Exception:
+            return None
+        disk_hash = self._sha256(disk)
+        try:
+            with open(self.__caddyfile_hash_file, "r") as f:
+                if f.read().strip() == disk_hash:
+                    return None
+        except Exception:
+            pass
+        cfg = self._get_config()
+        expected = self._build_caddyfile_content(cfg.get("sites", []), cfg.get("port", 8080), cfg.get("root"))
+        if expected == disk:
+            return None
+        on_disk = self._caddyfile_site_addresses(disk)
+        managed = self._caddyfile_site_addresses(expected)
+        return {
+            "hash": disk_hash,
+            "unmanaged": sorted(on_disk - managed),
+            "missing": sorted(managed - on_disk),
+            "backup": "%s.unmanaged-%s" % (self.__caddyfile, disk_hash[:12]),
+            "_disk": disk,
+            "_expected": expected,
+        }
+
+    def _drift_for_ui(self):
+        try:
+            d = self._caddyfile_drift()
+        except Exception:
+            return None
+        if not d:
+            return None
+        return {k: v for k, v in d.items() if not k.startswith("_")}
+
     def _get_config(self):
         default = {"port": 8080, "root": self.__install_dir + "/www/public", "sites": [], "stats_scan_minutes": 5}
         if not os.path.exists(self.__config_file):
@@ -823,7 +1009,7 @@ class frankenphp_main:
             cfg["sites"] = [{"domain": cfg["domain"], "root": cfg.get("root", default["root"]), "email": cfg.get("email", "")}]
             cfg.pop("domain", None)
             cfg.pop("email", None)
-            public.WriteFile(self.__config_file, json.dumps(cfg))
+            self._save_config(cfg)
 
         default.update(cfg)
         if not default.get("sites"):
@@ -1589,7 +1775,41 @@ class frankenphp_main:
             err_lines = [l for l in out.splitlines() if 'error' in l.lower()]
             err_msg = err_lines[-1] if err_lines else (out.strip().splitlines()[-1] if out.strip() else "unknown error")
             return False, self._t("config_invalid_not_applied", detail=err_msg)
-        public.WriteFile(self.__caddyfile, content)
+
+        if getattr(self, "_dry_run", False):
+            try:
+                with open(self.__caddyfile, "r") as f:
+                    current = f.read()
+            except Exception:
+                current = ""
+            self._dry_run_diff = "\n".join(difflib.unified_diff(
+                current.splitlines(), content.splitlines(), "Caddyfile (current)", "Caddyfile (after)", lineterm="", n=1))
+            return False, "DRY-RUN"
+
+        # Penjaga edit manual: plugin ini menulis ulang SELURUH Caddyfile, jadi blok yang
+        # ditambahkan dengan tangan (atau oleh skrip/AI) hilang tanpa pesan pada simpan
+        # berikutnya - termasuk simpan otomatis timer CC Defense. Sudah terjadi: satu situs
+        # hilang dan sertifikatnya ikut mati (6 Des 2026). Sekarang tolak, simpan salinan,
+        # dan sebut bloknya; operator memutuskan lewat ResolveDrift / CLI.
+        if not getattr(self, "_drift_override", False):
+            drift = self._caddyfile_drift()
+            if drift:
+                if not os.path.exists(drift["backup"]):
+                    try:
+                        with open(drift["backup"], "w") as f:
+                            f.write(drift["_disk"])
+                    except Exception:
+                        pass
+                return False, self._t(
+                    "caddyfile_drift",
+                    extra=", ".join(drift["unmanaged"]) or "-",
+                    missing=", ".join(drift["missing"]) or "-",
+                    backup=drift["backup"],
+                )
+
+        self._atomic_write(self.__caddyfile, content)
+        public.ExecShell("mkdir -p %s" % os.path.dirname(self.__caddyfile_hash_file))
+        public.WriteFile(self.__caddyfile_hash_file, self._sha256(content) + "\n")
         # Direktori soket admin harus ada sebelum frankenphp mencoba membuatnya.
         public.ExecShell("mkdir -p %s" % os.path.dirname(self.__admin_socket))
         public.ExecShell("chown -R www:www %s" % self.__install_dir)
@@ -1686,6 +1906,7 @@ class frankenphp_main:
             data["version"] = self._get_version()
             data.update(self._config_for_ui())
             data["running"] = self._service_running()
+            data["caddyfile_drift"] = self._drift_for_ui()
         return data
 
     # Kurasi manual dari rilis resmi php/frankenphp - tiap rilis FrankenPHP membundel SATU
@@ -2035,7 +2256,40 @@ class frankenphp_main:
             return {"installed": False, "running": False}
         data = {"installed": True, "running": self._service_running(), "version": self._get_version()}
         data.update(self._config_for_ui())
+        data["caddyfile_drift"] = self._drift_for_ui()
         return data
+
+    def GetCaddyfileDrift(self, get):
+        """Rincian edit manual pada Caddyfile, plus diff-nya terhadap hasil generator."""
+        d = self._caddyfile_drift()
+        if not d:
+            return {"status": True, "drift": None, "msg": self._t("drift_none")}
+        diff = "\n".join(difflib.unified_diff(
+            d["_expected"].splitlines(), d["_disk"].splitlines(),
+            "generated from config.json", "Caddyfile on disk", lineterm="", n=2))
+        return {"status": True, "drift": {k: v for k, v in d.items() if not k.startswith("_")}, "diff": diff[:200000]}
+
+    @_locked
+    def ResolveCaddyfileDrift(self, get):
+        """Buang edit manual: salinannya disimpan, lalu Caddyfile dibangun ulang dari config.json."""
+        if not self._is_installed():
+            return public.ReturnMsg(False, self._t("not_installed"))
+        d = self._caddyfile_drift()
+        if not d:
+            return public.ReturnMsg(True, self._t("drift_none"))
+        if not ('confirm' in get and str(get.confirm).strip() == "1"):
+            return public.ReturnMsg(False, self._t("drift_confirm_required"))
+        if not os.path.exists(d["backup"]):
+            public.WriteFile(d["backup"], d["_disk"])
+        cfg = self._get_config()
+        self._drift_override = True
+        try:
+            ok, err = self._apply_caddyfile(cfg.get("sites", []), cfg.get("port", 8080), cfg.get("root"))
+        finally:
+            self._drift_override = False
+        if not ok:
+            return public.ReturnMsg(False, err)
+        return public.ReturnMsg(True, self._t("drift_resolved", backup=d["backup"]))
 
     def StartService(self, get):
         public.ExecShell("systemctl start %s" % self.__service)
@@ -2072,6 +2326,7 @@ class frankenphp_main:
     def GetConfig(self, get):
         return self._config_for_ui()
 
+    @_locked
     def SetConfig(self, get):
         """Atur port+root fallback, dipakai HANYA saat belum ada domain terdaftar (sites kosong)."""
         if not self._is_installed():
@@ -2098,7 +2353,7 @@ class frankenphp_main:
             return public.ReturnMsg(False, err)
         cfg["port"] = port
         cfg["root"] = root
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
 
         result = self.GetServerStatus(get)
         result["msg"] = self._t("config_saved_restarted")
@@ -2316,10 +2571,11 @@ class frankenphp_main:
             site["backend_tls_server_name"] = backend_tls_server_name
         else:
             root = get.root.strip() if ('root' in get and get.root.strip()) else default_root
-            if not os.path.exists(root):
+            dry = getattr(self, "_dry_run", False)
+            if not os.path.exists(root) and not dry:
                 public.ExecShell("mkdir -p '%s'" % root)
             index_path = root.rstrip("/") + "/index.php"
-            if not os.path.exists(index_path):
+            if not os.path.exists(index_path) and not dry:
                 public.WriteFile(index_path, "<?php\necho '<h1>' . htmlspecialchars($_SERVER['HTTP_HOST']) . ' is running</h1><p>PHP ' . PHP_VERSION . ' via FrankenPHP</p>';\n")
             site["root"] = root
 
@@ -2369,8 +2625,37 @@ class frankenphp_main:
             site["worker_type"] = worker_type
             site["worker_port"] = worker_port
 
+        # Field khusus-config (tidak ada di formulir panel). Aturannya sama dengan Basic
+        # Auth di atas: tidak dikirim = tidak diubah. Sebelum ini situs disusun dari nol
+        # dan field-field ini HILANG pada simpan pertama dari panel - skip_waf yang hilang
+        # menyalakan WAF di depan backend yang tidak tahan, tls_cert yang hilang mengganti
+        # sertifikat manual dengan permintaan ke Let's Encrypt.
+        for key in self.__config_only_keys:
+            if key in get:
+                raw = str(getattr(get, key)).strip()
+                if key in ("skip_waf", "force_http1"):
+                    if raw == "1":
+                        site[key] = True
+                elif key == "max_body_size":
+                    if raw:
+                        if not self.__body_size_re.match(raw):
+                            return None, self._t("body_size_invalid", value=raw)
+                        site[key] = raw
+                elif key == "root_redirect":
+                    if raw:
+                        if not raw.startswith("/") or any(ch in raw for ch in " \t\r\n{}"):
+                            return None, self._t("root_redirect_invalid", value=raw)
+                        site[key] = raw
+                elif raw:
+                    if not raw.startswith("/") or not os.path.isfile(raw):
+                        return None, self._t("tls_file_not_found", path=raw)
+                    site[key] = raw
+            elif key in prev:
+                site[key] = prev[key]
+
         return site, None
 
+    @_locked
     def AddSite(self, get):
         if not self._is_installed():
             return public.ReturnMsg(False, self._t("not_installed"))
@@ -2401,7 +2686,7 @@ class frankenphp_main:
         if site.get("worker_type") == "standalone":
             self._apply_worker_unit(site)
         cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
 
         result = self.GetServerStatus(get)
         result["msg"] = self._t("site_added_ip" if is_ip else "site_added", domain=domain)
@@ -2462,6 +2747,7 @@ class frankenphp_main:
         items.sort(key=lambda x: x["id"])
         return {"status": True, "exceptions": items}
 
+    @_locked
     def AddWafException(self, get):
         domain = get.domain.strip() if 'domain' in get else ""
         path_pattern = get.path_pattern.strip() if 'path_pattern' in get else ""
@@ -2523,9 +2809,10 @@ class frankenphp_main:
             return public.ReturnMsg(False, err)
 
         cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
         return {"status": True, "msg": self._t("waf_exc_added"), "id": rule_id}
 
+    @_locked
     def RemoveWafException(self, get):
         domain = get.domain.strip() if 'domain' in get else ""
         try:
@@ -2562,9 +2849,10 @@ class frankenphp_main:
             return public.ReturnMsg(False, err)
 
         cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
         return {"status": True, "msg": self._t("waf_exc_removed")}
 
+    @_locked
     def UpdateSite(self, get):
         if not self._is_installed():
             return public.ReturnMsg(False, self._t("not_installed"))
@@ -2596,13 +2884,14 @@ class frankenphp_main:
         elif now_standalone:
             self._apply_worker_unit(site)
         cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
 
         result = self.GetServerStatus(get)
         result["msg"] = self._t("domain_config_updated", domain=domain)
         result["status"] = True
         return result
 
+    @_locked
     def RemoveSite(self, get):
         if not self._is_installed():
             return public.ReturnMsg(False, self._t("not_installed"))
@@ -2620,13 +2909,14 @@ class frankenphp_main:
         if old_site and old_site.get("worker_type") == "standalone":
             self._remove_worker_unit(domain)
         cfg["sites"] = new_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
 
         result = self.GetServerStatus(get)
         result["msg"] = self._t("site_removed", domain=domain)
         result["status"] = True
         return result
 
+    @_locked
     def _set_site_enabled(self, get, enabled):
         """Shared body of StartSite/StopSite - toggles ONE domain's block in the
         shared Caddyfile and reloads (not restarts) FrankenPHP, so every other
@@ -2668,7 +2958,7 @@ class frankenphp_main:
             public.ExecShell("systemctl %s %s >/dev/null 2>&1" % (action, unit_name))
 
         cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
 
         result = self.GetServerStatus(get)
         result["msg"] = self._t("site_started" if enabled else "site_stopped", domain=domain)
@@ -2691,6 +2981,7 @@ class frankenphp_main:
             "template": od.get("template", ""),
         }}
 
+    @_locked
     def SetOnDemandTls(self, get):
         """Aktifkan/matikan on-demand TLS: tambah `on_demand_tls { ask <url> }` ke blok global
         dan blok catch-all `https://` yang disalin dari situs `template`. Hanya host yang
@@ -2711,14 +3002,14 @@ class frankenphp_main:
 
         previous = cfg.get("on_demand_tls")
         cfg["on_demand_tls"] = {"enabled": enabled, "ask": ask, "template": template}
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
         ok, err = self._apply_caddyfile(sites, cfg.get("port", 8080), cfg.get("root"))
         if not ok:
             if previous is None:
                 cfg.pop("on_demand_tls", None)
             else:
                 cfg["on_demand_tls"] = previous
-            public.WriteFile(self.__config_file, json.dumps(cfg))
+            self._save_config(cfg)
             return public.ReturnMsg(False, err)
 
         result = self.GetServerStatus(get)
@@ -2960,6 +3251,43 @@ class frankenphp_main:
         skip = set(site.get("waf_whitelist", [])) | set(site.get("waf_blacklist_auto", [])) | self._admin_ips()
         return [ip for ip, c in counts.items() if c >= threshold and ip not in skip]
 
+    def _merge_auto_blacklist(self, found):
+        """Gabungkan IP hasil scan ke blacklist otomatis. found = {domain: set(ip)}.
+
+        Scan-nya lama (puluhan detik di server ramai) dan sengaja dijalankan DI LUAR kunci;
+        yang di dalam kunci hanya baca-ulang + gabung + tulis. Sebelum ini timer membaca
+        config.json, scan, lalu menulis balik salinan lamanya - perubahan apa pun yang
+        disimpan selama scan berjalan (situs baru, aturan baru) ikut terhapus.
+        Return (ok, err, changed).
+        """
+        try:
+            with self._config_lock():
+                if not self._config_parse_ok():
+                    return False, self._t("config_unreadable"), False
+                cfg = self._get_config()
+                sites = cfg.get("sites", [])
+                candidate_sites = []
+                changed = False
+                for site in sites:
+                    offenders = set(found.get(site.get("domain"), ()))
+                    new_auto = sorted(set(site.get("waf_blacklist_auto", [])) | offenders)
+                    if offenders and new_auto != sorted(site.get("waf_blacklist_auto", [])):
+                        site = dict(site)
+                        site["waf_blacklist_auto"] = new_auto
+                        site["waf_blacklist"] = sorted(set(site.get("waf_blacklist_manual", [])) | set(new_auto))
+                        changed = True
+                    candidate_sites.append(site)
+                if not changed:
+                    return True, None, False
+                ok, err = self._apply_caddyfile(candidate_sites, cfg.get("port", 8080), cfg.get("root"))
+                if not ok:
+                    return False, err, False
+                cfg["sites"] = candidate_sites
+                self._save_config(cfg)
+                return True, None, True
+        except _ConfigBusy:
+            return False, self._t("config_busy"), False
+
     def ScanCC(self, get):
         """Trigger scan manual untuk satu domain (dipanggil dari tombol UI) - jalankan kedua
         mekanisme deteksi: CC Defense (flood volume request) dan WAF Auto-Block (pelanggaran
@@ -2967,12 +3295,9 @@ class frankenphp_main:
         if not self._is_installed():
             return public.ReturnMsg(False, self._t("not_installed"))
         domain = get.domain.strip() if ('domain' in get and get.domain.strip()) else ""
-        cfg = self._get_config()
-        sites = cfg.get("sites", [])
-        idx = next((i for i, s in enumerate(sites) if s["domain"] == domain), None)
-        if idx is None:
+        site = next((s for s in self._get_config().get("sites", []) if s["domain"] == domain), None)
+        if site is None:
             return public.ReturnMsg(False, self._t("domain_not_found", domain=domain))
-        site = sites[idx]
         if not site.get("cc_enabled") and not site.get("waf_autoblock_enabled"):
             return public.ReturnMsg(False, self._t("cc_waf_autoblock_not_enabled"))
 
@@ -2982,16 +3307,9 @@ class frankenphp_main:
         if not offenders:
             return {"status": True, "msg": self._t("no_ip_over_threshold"), "offenders": []}
 
-        new_site = dict(site)
-        new_site["waf_blacklist_auto"] = sorted(set(site.get("waf_blacklist_auto", [])) | set(offenders))
-        new_site["waf_blacklist"] = sorted(set(site.get("waf_blacklist_manual", [])) | set(new_site["waf_blacklist_auto"]))
-        candidate_sites = list(sites)
-        candidate_sites[idx] = new_site
-        ok, err = self._apply_caddyfile(candidate_sites, cfg.get("port", 8080), cfg.get("root"))
+        ok, err, _changed = self._merge_auto_blacklist({domain: set(offenders)})
         if not ok:
             return public.ReturnMsg(False, err)
-        cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
 
         parts = []
         if cc_offenders:
@@ -3007,28 +3325,21 @@ class frankenphp_main:
     def ScanAllCC(self):
         """Scan semua domain yang mengaktifkan cc_enabled dan/atau waf_autoblock_enabled.
         Dipanggil dari systemd timer, bukan AJAX (tanpa param get)."""
-        cfg = self._get_config()
-        sites = cfg.get("sites", [])
-        candidate_sites = []
-        changed = False
-        for site in sites:
+        found = {}
+        for site in self._get_config().get("sites", []):
             if site.get("cc_enabled") or site.get("waf_autoblock_enabled"):
                 offenders = set(self._scan_cc_for_site(site)) | set(self._scan_waf_autoblock_for_site(site))
                 if offenders:
-                    site = dict(site)
-                    site["waf_blacklist_auto"] = sorted(set(site.get("waf_blacklist_auto", [])) | offenders)
-                    site["waf_blacklist"] = sorted(set(site.get("waf_blacklist_manual", [])) | set(site["waf_blacklist_auto"]))
-                    changed = True
-            candidate_sites.append(site)
-        if not changed:
+                    found[site["domain"]] = offenders
+        if not found:
             return True
-        ok, err = self._apply_caddyfile(candidate_sites, cfg.get("port", 8080), cfg.get("root"))
+        ok, err, _changed = self._merge_auto_blacklist(found)
         if not ok:
-            return False
-        cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
-        return True
+            # Jalan dari timer: tidak ada yang membaca nilai balik, jadi tulis ke journal.
+            sys.stderr.write("frankenphp cc-defense: blacklist NOT applied: %s\n" % err)
+        return ok
 
+    @_locked
     def ClearCCBlacklist(self, get):
         """Bersihkan IP hasil auto-block CC Defense untuk satu domain (blacklist manual tetap dipertahankan)."""
         if not self._is_installed():
@@ -3053,9 +3364,10 @@ class frankenphp_main:
         if not ok:
             return public.ReturnMsg(False, err)
         cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
         return {"status": True, "msg": self._t("autoblock_cleared", count=cleared_count)}
 
+    @_locked
     def UnblockIp(self, get):
         """Keluarkan SATU IP dari blacklist (manual maupun hasil auto-block CC
         Defense/WAF Auto-Block) untuk satu domain -- untuk baris event WAF yang
@@ -3091,7 +3403,7 @@ class frankenphp_main:
         if not ok:
             return public.ReturnMsg(False, err)
         cfg["sites"] = candidate_sites
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
         return {"status": True, "msg": self._t("ip_unblocked", ip=ip)}
 
     # ---- statistik website (collector: access log -> SQLite, incremental) ----
@@ -3355,6 +3667,7 @@ class frankenphp_main:
         public.ExecShell("systemctl enable --now %s.timer" % self.__stats_service)
         public.ExecShell("systemctl restart %s.timer" % self.__stats_service)
 
+    @_locked
     def SetStatsInterval(self, get):
         if not self._is_installed():
             return public.ReturnMsg(False, self._t("not_installed"))
@@ -3366,7 +3679,7 @@ class frankenphp_main:
             return public.ReturnMsg(False, self._t("interval_unknown", value=str(minutes)))
         cfg = self._get_config()
         cfg["stats_scan_minutes"] = minutes
-        public.WriteFile(self.__config_file, json.dumps(cfg))
+        self._save_config(cfg)
         self._apply_stats_timer(minutes)
         result = self.GetServerStatus(get)
         result["msg"] = "Interval scan statistik diubah ke %s menit" % minutes
