@@ -105,7 +105,7 @@ fpm-site status                                  # exit code 1 if manual edits w
 ```
 
 `--dry-run` validates the result with FrankenPHP and prints the Caddyfile diff without changing
-anything. The CLI calls the same functions as the panel, so the same validation applies.
+the configuration (FrankenPHP's validation may create an empty access-log file for a new domain). The CLI calls the same functions as the panel, so the same validation applies.
 
 **Who can call it.** The CLI has no network listener and no token: it runs only on the server
 itself and only as root (`/usr/local/bin/fpm-site` -> `fpm_cli.py` in the root-owned plugin
@@ -115,7 +115,7 @@ through the CLI is appended to `/var/log/frankenphp-manager-cli.log`.
 **What keeps writers from overwriting each other.**
 
 - *One lock.* Panel saves, the CLI and the CC Defense timer take the same file lock
-  (`/run/lock/frankenphp-manager.lock`) around read -> build -> apply -> save, and re-read
+  (`/run/frankenphp-manager.lock`) around read -> build -> apply -> save, and re-read
   `config.json` inside it. The timer scans outside the lock and only merges its result inside.
 - *Atomic writes.* `config.json` and the Caddyfile are written to a temp file and renamed.
 - *Unreadable config = no save.* If `config.json` exists but does not parse, every save is

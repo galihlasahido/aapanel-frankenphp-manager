@@ -176,9 +176,10 @@ class frankenphp_main:
     __config_file = __install_dir + "/config.json"
     __caddyfile = __install_dir + "/Caddyfile"
     # Kunci antar-proses untuk semua penulis config.json/Caddyfile (panel, CLI, timer).
-    # Sengaja di /run/lock (milik root), bukan di install dir yang chown www:www -
-    # situs yang jebol tidak boleh bisa menahan kunci ini.
-    __lock_file = "/run/lock/frankenphp-manager.lock"
+    # Sengaja di /run (hanya root yang bisa menulis), bukan di install dir yang chown
+    # www:www atau /run/lock yang world-writable - situs yang jebol tidak boleh bisa
+    # membuat atau menahan kunci ini.
+    __lock_file = "/run/frankenphp-manager.lock"
     __lock_timeout = 45
     __lock_thread = threading.RLock()
     __lock_depth = 0
@@ -877,7 +878,10 @@ class frankenphp_main:
             raise _ConfigBusy()
         try:
             if cls.__lock_depth == 0:
-                fd = os.open(cls.__lock_file, os.O_CREAT | os.O_RDWR, 0o600)
+                try:
+                    fd = os.open(cls.__lock_file, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+                except OSError:
+                    raise _ConfigBusy()
                 deadline = time.time() + cls.__lock_timeout
                 while True:
                     try:
@@ -909,7 +913,7 @@ class frankenphp_main:
         if not os.path.exists(self.__config_file):
             return True
         try:
-            with open(self.__config_file, "r") as f:
+            with open(self.__config_file, "r", encoding="utf-8") as f:
                 return isinstance(json.load(f), dict)
         except Exception:
             return False
@@ -918,7 +922,7 @@ class frankenphp_main:
         """Tulis lewat berkas sementara + rename, supaya pembaca tidak pernah melihat
         berkas setengah jadi dan crash di tengah tidak meninggalkan berkas terpotong."""
         tmp = "%s.tmp.%d" % (path, os.getpid())
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
@@ -937,7 +941,7 @@ class frankenphp_main:
 
     @staticmethod
     def _sha256(text):
-        return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     @staticmethod
     def _caddyfile_site_addresses(content):
@@ -959,14 +963,13 @@ class frankenphp_main:
         upgrade plugin yang mengubah keluaran generator; (2) menutup instalasi lama yang
         belum punya catatan hash.
         """
-        try:
-            with open(self.__caddyfile, "r") as f:
-                disk = f.read()
-        except Exception:
+        if not os.path.exists(self.__caddyfile):
             return None
+        with open(self.__caddyfile, "r", encoding="utf-8", errors="replace") as f:
+            disk = f.read()
         disk_hash = self._sha256(disk)
         try:
-            with open(self.__caddyfile_hash_file, "r") as f:
+            with open(self.__caddyfile_hash_file, "r", encoding="utf-8") as f:
                 if f.read().strip() == disk_hash:
                     return None
         except Exception:
@@ -1778,7 +1781,7 @@ class frankenphp_main:
 
         if getattr(self, "_dry_run", False):
             try:
-                with open(self.__caddyfile, "r") as f:
+                with open(self.__caddyfile, "r", encoding="utf-8") as f:
                     current = f.read()
             except Exception:
                 current = ""
@@ -1796,7 +1799,7 @@ class frankenphp_main:
             if drift:
                 if not os.path.exists(drift["backup"]):
                     try:
-                        with open(drift["backup"], "w") as f:
+                        with open(drift["backup"], "w", encoding="utf-8") as f:
                             f.write(drift["_disk"])
                     except Exception:
                         pass
