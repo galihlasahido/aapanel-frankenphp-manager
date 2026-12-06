@@ -1345,7 +1345,23 @@ class frankenphp_main:
             return self._stopped_site_block(s)
         mode = s.get("mode", "php")
         body = "\theader -Server\n"
-        if self._is_ipv4_address(s.get("domain", "")):
+        if s.get("max_body_size"):
+            # Generic per-site cap on request body size (Caddy's `request_body`
+            # directive) - not tied to any one mode, so it applies regardless of
+            # php/waf_php/waf_proxy. Not exposed in the UI yet; set directly in
+            # config.json like `skip_waf` (see its comment in the waf_proxy branch).
+            body += "\trequest_body {\n\t\tmax_size %s\n\t}\n" % s["max_body_size"]
+        if s.get("tls_cert") and s.get("tls_key"):
+            # Sertifikat statis per-site (mis. wildcard yang diterbitkan manual
+            # di luar Caddy - DNS-01, CA lain, dsb). Menggantikan automatic
+            # HTTPS Caddy SEPENUHNYA buat domain ini - tidak ada permintaan ke
+            # Let's Encrypt maupun ke on_demand_tls sama sekali, jadi tidak ada
+            # dependency ke endpoint `ask` manapun. Tidak diperpanjang otomatis
+            # oleh Caddy - operator wajib ganti filenya sendiri sebelum expired.
+            # Tidak diekspos di UI; diset langsung di config.json seperti
+            # `skip_waf`/`max_body_size`.
+            body += "\ttls %s %s\n" % (s["tls_cert"], s["tls_key"])
+        elif self._is_ipv4_address(s.get("domain", "")):
             # Let's Encrypt (automatic HTTPS bawaan Caddy) tidak bisa menerbitkan sertifikat
             # buat alamat IP biasa - kalau dibiarkan tanpa directive tls, Caddy otomatis SKIP
             # HTTPS sama sekali buat host berupa IP (cuma jalan HTTP polos). `tls internal`
@@ -1353,6 +1369,12 @@ class frankenphp_main:
             # jadi HTTPS tetap bisa dipakai - browser bakal warning "not trusted" (wajar, self-
             # signed) kecuali root CA Caddy-nya diinstall manual ke device yang mengakses.
             body += "\ttls internal\n"
+        elif s.get("on_demand_tls"):
+            # Blok catch-all `https://` (lihat _on_demand_block): sertifikat host yang belum
+            # dikenal diminta ke Let's Encrypt SAAT koneksi pertama, tapi hanya kalau endpoint
+            # `ask` di blok global menjawab 200 - tanpa itu siapa pun bisa menghabiskan kuota
+            # penerbitan dengan mengarahkan domain acak ke IP server ini.
+            body += "\ttls {\n\t\ton_demand\n\t}\n"
         if s.get("force_https"):
             # Redirect otomatis HTTP->HTTPS sudah ditangani Caddy (automatic HTTPS) selama
             # domain berhasil dapat sertifikat Let's Encrypt - toggle ini menambahkan HSTS
@@ -1397,7 +1419,7 @@ class frankenphp_main:
                 s.get("waf_allowed_methods", []),
                 s.get("waf_upload_filter_mode", "blacklist"),
                 s.get("waf_upload_filter_list", []) if s.get("waf_upload_filter_enabled") else [],
-                s.get("domain"),
+                s.get("log_name") or s.get("domain"),
                 s.get("waf_bypass_paths", [])
             )
         if mode == "waf_proxy":
@@ -1413,6 +1435,12 @@ class frankenphp_main:
                     "\t\thealth_timeout 5s\n"
                 ) % (health_uri, health_interval)
             rp_body += self._backend_transport_block(s)
+            root_redirect = (s.get("root_redirect") or "").strip()
+            if root_redirect.startswith("/") and not any(ch in root_redirect for ch in " \t\r\n{}"):
+                # Pengalihan "/" -> path aplikasi dilakukan Caddy, BUKAN aksi `redirect` Coraza:
+                # Coraza menganggapnya interupsi WAF sehingga pengunjung malah melihat halaman
+                # galat "[ref:...]" alih-alih dialihkan. Berjalan setelah coraza_waf (order first).
+                body += "\t@root_redirect path /\n\tredir @root_redirect %s 302\n" % root_redirect
             body += "\treverse_proxy %s {\n%s\t}\n" % (" ".join(backends), rp_body)
         elif s.get("worker_enabled") and s.get("worker_type") == "standalone" and s.get("worker_port"):
             # Worker standalone: proses `frankenphp php-server --worker=...` TERPISAH dikelola
@@ -1450,8 +1478,34 @@ class frankenphp_main:
             else:
                 php_server_block = "\tphp_server\n"
             body += "\troot * %s\n\tencode gzip\n%s" % (s["root"], php_server_block)
-        body += "\tlog {\n\t\toutput file %s/logs/access-%s.log\n\t}\n" % (self.__install_dir, s["domain"])
+        body += "\tlog {\n\t\toutput file %s/logs/access-%s.log\n\t}\n" % (self.__install_dir, s.get("log_name") or s["domain"])
         return "%s {\n%s}\n" % (s["domain"], body)
+
+    def _on_demand_settings(self, sites):
+        """Pengaturan on-demand TLS yang valid, atau None. Valid = aktif, URL `ask` https,
+        dan situs templatenya masih terdaftar & berjalan (blok catch-all disalin darinya)."""
+        od = self._get_config().get("on_demand_tls") or {}
+        if not od.get("enabled"):
+            return None
+        ask = (od.get("ask") or "").strip()
+        template = (od.get("template") or "").strip()
+        if not ask.startswith("https://") or not template:
+            return None
+        if not any(s.get("domain") == template and s.get("enabled", True) for s in sites):
+            return None
+        return {"ask": ask, "template": template}
+
+    def _on_demand_block(self, sites, od):
+        """Blok `https://` (catch-all) = salinan situs template + `tls { on_demand }`.
+        Salinannya satu blok sendiri, bukan alamat tambahan di blok template, supaya sertifikat
+        domain template sendiri tetap diterbitkan biasa dan tidak ikut diminta ke endpoint
+        `ask` (yang justru menolak host pusat)."""
+        template = next(s for s in sites if s.get("domain") == od["template"])
+        block = dict(template)
+        block["domain"] = "https://"
+        block["log_name"] = "on-demand"
+        block["on_demand_tls"] = True
+        return self._site_block(block)
 
     def _build_caddyfile_content(self, sites, port, root):
         # Admin endpoint dipakai HANYA untuk reload tanpa putus (lihat _apply_config).
@@ -1499,7 +1553,12 @@ class frankenphp_main:
             email = next((s.get("email") for s in sites if s.get("email")), "")
             if email:
                 global_opts += "\temail %s\n" % email
+            od = self._on_demand_settings(sites)
+            if od:
+                global_opts += "\ton_demand_tls {\n\t\task %s\n\t}\n" % od["ask"]
             blocks = [self._site_block(s) for s in sites]
+            if od:
+                blocks.append(self._on_demand_block(sites, od))
             return "{\n%s}\n\n%s" % (global_opts, "\n".join(blocks))
         else:
             site_block = (
@@ -2621,6 +2680,51 @@ class frankenphp_main:
 
     def StopSite(self, get):
         return self._set_site_enabled(get, False)
+
+    # ---- on-demand TLS ----
+
+    def GetOnDemandTls(self, get):
+        od = self._get_config().get("on_demand_tls") or {}
+        return {"status": True, "on_demand_tls": {
+            "enabled": bool(od.get("enabled")),
+            "ask": od.get("ask", ""),
+            "template": od.get("template", ""),
+        }}
+
+    def SetOnDemandTls(self, get):
+        """Aktifkan/matikan on-demand TLS: tambah `on_demand_tls { ask <url> }` ke blok global
+        dan blok catch-all `https://` yang disalin dari situs `template`. Hanya host yang
+        dijawab 200 oleh `ask` yang akan mendapat sertifikat."""
+        if not self._is_installed():
+            return public.ReturnMsg(False, self._t("not_installed"))
+        enabled = str(get.enabled).strip() == "1" if 'enabled' in get else False
+        ask = get.ask.strip() if 'ask' in get else ""
+        template = get.template.strip() if 'template' in get else ""
+
+        cfg = self._get_config()
+        sites = cfg.get("sites", [])
+        if enabled:
+            if not ask.startswith("https://") or any(c in ask for c in ' \t\r\n"{}`'):
+                return public.ReturnMsg(False, "Ask URL must start with https:// and contain no spaces or quotes")
+            if not any(s.get("domain") == template for s in sites):
+                return public.ReturnMsg(False, self._t("domain_not_found", domain=template))
+
+        previous = cfg.get("on_demand_tls")
+        cfg["on_demand_tls"] = {"enabled": enabled, "ask": ask, "template": template}
+        public.WriteFile(self.__config_file, json.dumps(cfg))
+        ok, err = self._apply_caddyfile(sites, cfg.get("port", 8080), cfg.get("root"))
+        if not ok:
+            if previous is None:
+                cfg.pop("on_demand_tls", None)
+            else:
+                cfg["on_demand_tls"] = previous
+            public.WriteFile(self.__config_file, json.dumps(cfg))
+            return public.ReturnMsg(False, err)
+
+        result = self.GetServerStatus(get)
+        result["msg"] = "On-demand TLS %s" % ("enabled" if enabled else "disabled")
+        result["status"] = True
+        return result
 
     # ---- logs ----
 

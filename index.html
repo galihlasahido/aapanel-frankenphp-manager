@@ -194,6 +194,250 @@
 	.fp-modal-close:hover { color: #374151; }
 	.fp-exc-list-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f2f4f6; }
 	.fp-exc-list-row:last-child { border-bottom: none; }
+
+	/* ══════════════════════════════════════════════════════════════════════
+	   LAYER DESAIN v4 — ditambahkan 2026-09-03 (Stage 1: CSS saja)
+	   Sumber: Claude Design project "Web application firewall UI design"
+	           fp-tokens.css + fp-accent-blue.css + fp-components.css
+	   Ditambahkan DI BAWAH CSS lama, bukan menggantikannya: semua selector di
+	   sini berawalan #fp_plugin sehingga menang lewat specificity, sementara
+	   47 class lama yang masih dipakai renderer JS tetap hidup apa adanya.
+	   Rollback: hapus blok ini sampai penanda AKHIR LAYER v4 di bawah.
+	   ══════════════════════════════════════════════════════════════════════ */
+
+	/* ── fp-tokens.css ── */
+	#fp_plugin{
+	  --fp-font:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+	  --fp-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+	  --fp-radius:6px;--fp-radius-lg:10px;
+	  --fp-bg:#f5f6f8;--fp-card:#ffffff;--fp-surface:#f0f2f5;--fp-hover:#f3f5f9;
+	  --fp-line:#e6e8ee;--fp-line-strong:#d5d9e2;
+	  --fp-text:#1c2333;--fp-muted:#6b7280;--fp-faint:#9aa1ad;
+	  --fp-ok:#1a7f4f;--fp-ok-bg:#e7f7ee;
+	  --fp-warning:#9a5b00;--fp-warning-bg:#fef3e2;
+	  --fp-danger:#c0362c;--fp-danger-bg:#fdeceb;
+	  --fp-sidebar:#1c2333;--fp-sidebar-text:#c9d0dc;--fp-sidebar-muted:#8b94a7;--fp-sidebar-line:rgba(255,255,255,.08);--fp-sidebar-active:rgba(255,255,255,.08);
+	  --fp-bar-neutral:#d5d9e2;
+	  --fp-shadow:0 1px 2px rgba(28,35,51,.05),0 2px 8px rgba(28,35,51,.04);
+	  --fp-shadow-lg:0 12px 32px rgba(28,35,51,.18);
+	  --fp-toast-bg:#1c2333;--fp-toast-text:#ffffff;
+	  --fp-backdrop:rgba(20,26,40,.55);
+	}
+	#fp_plugin[data-theme="dark"]{
+	  --fp-bg:#14181f;--fp-card:#1c212b;--fp-surface:#232936;--fp-hover:#262c39;
+	  --fp-line:rgba(255,255,255,.08);--fp-line-strong:rgba(255,255,255,.16);
+	  --fp-text:#e8ebf1;--fp-muted:#9aa3b5;--fp-faint:#6c7587;
+	  --fp-ok:#4cc38a;--fp-ok-bg:#12351f;
+	  --fp-warning:#f0b429;--fp-warning-bg:#3d2e0a;
+	  --fp-danger:#f0716a;--fp-danger-bg:#4a1d1a;
+	  --fp-sidebar:#11151d;--fp-sidebar-text:#c9d0dc;--fp-sidebar-muted:#7d8699;--fp-sidebar-line:rgba(255,255,255,.06);--fp-sidebar-active:rgba(255,255,255,.08);
+	  --fp-bar-neutral:#3a4252;
+	  --fp-shadow:0 1px 2px rgba(0,0,0,.35);
+	  --fp-shadow-lg:0 12px 32px rgba(0,0,0,.5);
+	  --fp-toast-bg:#e8ebf1;--fp-toast-text:#14181f;
+	  --fp-backdrop:rgba(0,0,0,.6);
+	}
+
+	/* ── fp-accent-blue.css (opsi A: pertahankan biru aplikasi #2f6feb).
+	      Untuk indigo ds3, ganti dua baris ini dengan:
+	      #fp_plugin{--fp-accent:#4f5bd5;--fp-accent-hover:#4149bb;--fp-accent-active:#363d9e;--fp-accent-bg:#eef0fd;--fp-accent-soft:#c2c9f6;--fp-accent-text:#3a4297;--fp-on-accent:#ffffff}
+	      #fp_plugin[data-theme="dark"]{--fp-accent:#7a87e0;--fp-accent-hover:#9ea9ec;--fp-accent-active:#6670cf;--fp-accent-bg:#252a5c;--fp-accent-soft:#3d4585;--fp-accent-text:#c2c9f6;--fp-on-accent:#ffffff} ── */
+	#fp_plugin{--fp-accent:#2f6feb;--fp-accent-hover:#2760cc;--fp-accent-active:#1f4fa8;--fp-accent-bg:#e8f0fe;--fp-accent-soft:#c7d7fb;--fp-accent-text:#1d4fb8;--fp-on-accent:#ffffff}
+	#fp_plugin[data-theme="dark"]{--fp-accent:#5b8df5;--fp-accent-hover:#7aa2f7;--fp-accent-active:#4a7be0;--fp-accent-bg:#1b2d52;--fp-accent-soft:#2f4a80;--fp-accent-text:#a9c3ff;--fp-on-accent:#ffffff}
+
+	/* ── fp-components.css ── */
+	#fp_plugin{font-family:var(--fp-font);font-size:14px;line-height:1.5;color:var(--fp-text);background:var(--fp-bg);-webkit-font-smoothing:antialiased}
+	#fp_plugin *,#fp_plugin *::before,#fp_plugin *::after{box-sizing:border-box}
+	#fp_plugin .fp-shell{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
+	#fp_plugin .fp-sidebar{background:var(--fp-sidebar);color:var(--fp-sidebar-text);display:flex;flex-direction:column;gap:18px;padding:18px 12px;position:sticky;top:0;height:100vh}
+	#fp_plugin .fp-brand{display:flex;align-items:center;gap:10px;padding:0 6px;color:#fff}
+	#fp_plugin .fp-brand-mark{width:28px;height:28px;border-radius:8px;background:var(--fp-accent);display:grid;place-items:center;flex:none}
+	#fp_plugin .fp-brand-name{font-weight:700;font-size:15px;line-height:1.1}
+	#fp_plugin .fp-brand-sub{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--fp-sidebar-muted)}
+	#fp_plugin .fp-side-group{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--fp-sidebar-muted);padding:10px 10px 4px}
+	#fp_plugin .fp-side-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:var(--fp-radius);background:transparent;color:var(--fp-sidebar-text);font:inherit;font-size:13.5px;text-align:left;cursor:pointer}
+	#fp_plugin .fp-side-item:hover{background:var(--fp-sidebar-active)}
+	#fp_plugin .fp-side-item.is-active{background:var(--fp-accent);color:var(--fp-on-accent);font-weight:600}
+	#fp_plugin .fp-side-item svg{width:16px;height:16px;flex:none}
+	#fp_plugin .fp-side-item span{flex:1}
+	#fp_plugin .fp-side-count{flex:none;font-size:11px;opacity:.7;font-variant-numeric:tabular-nums}
+	#fp_plugin .fp-side-foot{margin-top:auto;display:flex;flex-direction:column;gap:10px;padding:0 6px}
+	#fp_plugin .fp-user{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fp-sidebar-muted)}
+	#fp_plugin .fp-user b{width:26px;height:26px;border-radius:50%;background:var(--fp-accent);color:var(--fp-on-accent);display:grid;place-items:center;font-size:10px}
+	#fp_plugin .fp-main{padding:22px 28px 40px;display:flex;flex-direction:column;gap:20px;min-width:0}
+	#fp_plugin .fp-kicker{font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:600;color:var(--fp-muted)}
+	#fp_plugin .fp-title{margin:0;font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1.2}
+	#fp_plugin .fp-section-title{font-size:15px;font-weight:700;line-height:1.3;margin:0}
+	#fp_plugin .fp-hint{font-size:12px;line-height:1.55;color:var(--fp-muted);margin:0}
+	#fp_plugin .fp-mono{font-family:var(--fp-mono);font-size:12px}
+	#fp_plugin .fp-muted{color:var(--fp-muted)}
+	#fp_plugin .fp-empty{padding:28px;text-align:center;color:var(--fp-muted);font-size:13px;border:1px dashed var(--fp-line-strong);border-radius:var(--fp-radius)}
+	#fp_plugin .fp-grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px;align-items:start}
+	#fp_plugin .fp-grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
+	#fp_plugin .fp-split{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:18px;align-items:start}
+	#fp_plugin .fp-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+	#fp_plugin .fp-row-between{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+	#fp_plugin .fp-stack{display:flex;flex-direction:column;gap:12px}
+	#fp_plugin .fp-grow{flex:1;min-width:0}
+	#fp_plugin .fp-card{background:var(--fp-card);border-radius:var(--fp-radius-lg);box-shadow:var(--fp-shadow);padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+	#fp_plugin .fp-card.is-selected{box-shadow:0 0 0 2px var(--fp-accent),var(--fp-shadow)}
+	#fp_plugin .fp-card.is-clickable{cursor:pointer}
+	#fp_plugin .fp-card.is-clickable:hover{background:var(--fp-hover)}
+	#fp_plugin .fp-card-label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:600;color:var(--fp-muted)}
+	#fp_plugin .fp-card-value{font-size:30px;font-weight:700;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+	#fp_plugin .fp-card-sub{font-size:12px;color:var(--fp-muted)}
+	#fp_plugin .fp-box{background:var(--fp-surface);border-radius:var(--fp-radius);padding:12px}
+	#fp_plugin .fp-code{background:var(--fp-surface);border-radius:var(--fp-radius);padding:14px;margin:0;font-family:var(--fp-mono);font-size:12.5px;line-height:1.55;overflow:auto;white-space:pre}
+	#fp_plugin .fp-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;border-radius:var(--fp-radius);border:1px solid var(--fp-line-strong);background:var(--fp-card);color:var(--fp-text);font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+	#fp_plugin .fp-btn:hover{background:var(--fp-hover)}
+	#fp_plugin .fp-btn--primary{background:var(--fp-accent);border-color:var(--fp-accent);color:var(--fp-on-accent)}
+	#fp_plugin .fp-btn--primary:hover{background:var(--fp-accent-hover)}
+	#fp_plugin .fp-btn--primary:active{background:var(--fp-accent-active)}
+	#fp_plugin .fp-btn--ghost{border-color:transparent;background:transparent;color:var(--fp-accent-text)}
+	#fp_plugin .fp-btn--ghost:hover{background:var(--fp-accent-bg)}
+	#fp_plugin .fp-btn--danger{color:var(--fp-danger)}
+	#fp_plugin .fp-btn--sm{padding:4px 10px;font-size:12px}
+	#fp_plugin .fp-btn--block{width:100%}
+	#fp_plugin .fp-btn:disabled{opacity:.45;cursor:not-allowed}
+	#fp_plugin .fp-input,#fp_plugin .fp-select,#fp_plugin .fp-textarea{width:100%;min-height:36px;padding:7px 10px;font:inherit;font-size:13.5px;color:var(--fp-text);background:var(--fp-card);border:1px solid var(--fp-line-strong);border-radius:var(--fp-radius)}
+	#fp_plugin .fp-input:focus,#fp_plugin .fp-select:focus,#fp_plugin .fp-textarea:focus{outline:none;border-color:var(--fp-accent);box-shadow:0 0 0 3px var(--fp-accent-bg)}
+	#fp_plugin .fp-input.fp-mono,#fp_plugin .fp-textarea.fp-mono{font-family:var(--fp-mono);font-size:12.5px}
+	#fp_plugin .fp-input--sm{width:110px}
+	#fp_plugin .fp-textarea{min-height:90px;resize:vertical}
+	#fp_plugin .fp-form-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+	#fp_plugin .fp-form-inline{display:grid;grid-template-columns:minmax(0,1fr) 100px;gap:10px}
+	#fp_plugin .fp-form-inline-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+	#fp_plugin .fp-table{width:100%;border-collapse:collapse;font-size:13px}
+	#fp_plugin .fp-table th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:600;color:var(--fp-muted);padding:8px;border-bottom:1px solid var(--fp-line-strong);white-space:nowrap}
+	#fp_plugin .fp-table td{padding:8px;border-bottom:1px solid var(--fp-line);vertical-align:middle}
+	#fp_plugin .fp-table tbody tr:hover{background:var(--fp-hover)}
+	#fp_plugin .fp-table tr.is-clickable{cursor:pointer}
+	#fp_plugin .fp-table tr.is-selected{background:var(--fp-accent-bg)}
+	#fp_plugin .fp-table .fp-num{text-align:right;font-variant-numeric:tabular-nums}
+	#fp_plugin .fp-table .fp-ellipsis{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+	#fp_plugin .fp-table .fp-nowrap{white-space:nowrap}
+	#fp_plugin .fp-seg{display:inline-flex;border:1px solid var(--fp-line-strong);border-radius:var(--fp-radius);overflow:hidden;background:var(--fp-card)}
+	#fp_plugin .fp-seg--block{display:flex}
+	#fp_plugin .fp-seg--block .fp-seg-opt{flex:1;justify-content:center}
+	#fp_plugin .fp-seg-opt{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;font:inherit;font-size:12.5px;border:0;border-left:1px solid var(--fp-line-strong);background:transparent;color:var(--fp-text);cursor:pointer;white-space:nowrap}
+	#fp_plugin .fp-seg-opt:first-child{border-left:0}
+	#fp_plugin .fp-seg-opt:hover{background:var(--fp-hover)}
+	#fp_plugin .fp-seg-opt.is-active{background:var(--fp-accent);color:var(--fp-on-accent);font-weight:600}
+	#fp_plugin .fp-seg--sm .fp-seg-opt{padding:3px 9px;font-size:11.5px}
+	#fp_plugin .fp-switch-row{display:flex;align-items:center;gap:10px;font-size:13px}
+	#fp_plugin .fp-switch-row > span{flex:1}
+	#fp_plugin .fp-mode-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+	#fp_plugin .fp-mode-card{text-align:left;padding:10px 12px;border-radius:var(--fp-radius);border:1px solid var(--fp-line-strong);background:var(--fp-card);color:var(--fp-text);font:inherit;cursor:pointer}
+	#fp_plugin .fp-mode-card:hover{background:var(--fp-hover)}
+	#fp_plugin .fp-mode-card.is-active{border-color:var(--fp-accent);box-shadow:inset 0 0 0 1px var(--fp-accent);background:var(--fp-accent-bg)}
+	#fp_plugin .fp-chip{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;background:var(--fp-surface);color:var(--fp-muted);white-space:nowrap}
+	#fp_plugin .fp-chip--ok{background:var(--fp-ok-bg);color:var(--fp-ok)}
+	#fp_plugin .fp-chip--warning{background:var(--fp-warning-bg);color:var(--fp-warning)}
+	#fp_plugin .fp-chip--danger{background:var(--fp-danger-bg);color:var(--fp-danger)}
+	#fp_plugin .fp-chip--accent{background:var(--fp-accent-bg);color:var(--fp-accent-text)}
+	#fp_plugin .fp-chip--solid{background:var(--fp-danger);color:#fff}
+	#fp_plugin .fp-status-dot--ok{background:var(--fp-ok)}
+	#fp_plugin .fp-status-dot--warning{background:var(--fp-warning);animation:fp-pulse 1.2s infinite}
+	#fp_plugin .fp-status-dot--danger{background:var(--fp-danger)}
+	#fp_plugin .fp-status-dot--live{background:var(--fp-ok);animation:fp-pulse 1.4s infinite}
+	@keyframes fp-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+	#fp_plugin .fp-meter-fill{width:var(--w,100%);background:var(--fp-accent)}
+	#fp_plugin .fp-meter-fill--danger{background:var(--fp-danger)}
+	#fp_plugin .fp-meter-fill--ok{background:var(--fp-ok)}
+	#fp_plugin .fp-meter-fill--warning{background:var(--fp-warning)}
+	#fp_plugin .fp-meter-fill--neutral{background:var(--fp-bar-neutral)}
+	#fp_plugin .fp-meter-track--thin{height:4px}
+	#fp_plugin .fp-trend-col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;gap:1px;min-width:0}
+	#fp_plugin .fp-trend-bar--danger{background:var(--fp-danger);border-radius:2px}
+	#fp_plugin .fp-trend-bar--warning{background:var(--fp-warning);border-radius:2px}
+	#fp_plugin .fp-trend-bar--ok{background:var(--fp-ok)}
+	#fp_plugin .fp-trend-bar--neutral{background:var(--fp-bar-neutral)}
+	#fp_plugin .fp-axis{display:flex;justify-content:space-between;font-size:10px;color:var(--fp-faint)}
+	#fp_plugin .fp-legend{display:flex;gap:14px;font-size:11px;color:var(--fp-muted);flex-wrap:wrap}
+	#fp_plugin .fp-legend .fp-dot{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--fp-accent-soft);vertical-align:-1px;margin-right:5px}
+	#fp_plugin .fp-dot--danger{background:var(--fp-danger)!important}
+	#fp_plugin .fp-dot--warning{background:var(--fp-warning)!important}
+	#fp_plugin .fp-dot--ok{background:var(--fp-ok)!important}
+	#fp_plugin .fp-dot--neutral{background:var(--fp-bar-neutral)!important}
+	#fp_plugin .fp-map-side{border-left:1px solid var(--fp-line);padding-left:18px;display:flex;flex-direction:column;gap:2px}
+	#fp_plugin .fp-list{display:flex;flex-direction:column}
+	#fp_plugin .fp-list-row{display:flex;align-items:center;gap:10px;padding:7px 4px;border-top:1px solid var(--fp-line);font-size:13px;flex-wrap:wrap}
+	#fp_plugin .fp-list-row .fp-hint{white-space:nowrap}
+	#fp_plugin .fp-list-row.is-clickable{cursor:pointer}
+	#fp_plugin .fp-list-row.is-clickable:hover{background:var(--fp-hover)}
+	#fp_plugin .fp-list-row > .fp-grow{flex:1 1 120px;min-width:120px;overflow:hidden;text-overflow:ellipsis}
+	#fp_plugin .fp-rank{display:grid;grid-template-columns:auto 1fr auto;gap:3px 10px;font-size:12px;align-items:center;padding-top:6px}
+	#fp_plugin .fp-rank .fp-meter-track{grid-column:1/-1}
+	#fp_plugin .fp-rank .fp-cc{width:22px;color:var(--fp-muted)}
+	#fp_plugin .fp-kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:12.5px}
+	#fp_plugin .fp-kv dt{color:var(--fp-muted);margin:0}
+	#fp_plugin .fp-kv dd{margin:0}
+	#fp_plugin .fp-modal-title{font-size:18px;font-weight:700;margin:0}
+	#fp_plugin .fp-toast{position:fixed;bottom:20px;right:24px;z-index:60;background:var(--fp-toast-bg);color:var(--fp-toast-text);padding:10px 16px;font-size:13px;border-radius:var(--fp-radius);box-shadow:var(--fp-shadow-lg)}
+	#fp_plugin .fp-hidden{display:none}
+	#fp_plugin .fp-side-box{background:rgba(255,255,255,.06);display:flex;flex-direction:column;gap:4px}
+	#fp_plugin .fp-side-box .fp-hint{color:var(--fp-sidebar-muted)}
+	#fp_plugin .fp-side-box .fp-card-label{color:var(--fp-sidebar-muted)}
+	#fp_plugin .fp-row--tight{gap:6px}
+	#fp_plugin .fp-stack--lg{gap:18px}
+	#fp_plugin .fp-stack--sm{gap:8px}
+	#fp_plugin .fp-split--map{grid-template-columns:minmax(0,1fr) 220px}
+	#fp_plugin .fp-split--aside{grid-template-columns:320px minmax(0,1fr)}
+	#fp_plugin .fp-section-title--lg{font-size:17px}
+	#fp_plugin .fp-input--md,#fp_plugin .fp-select--md{width:180px}
+	#fp_plugin .fp-card--flush{padding:0 0 4px}
+	#fp_plugin .fp-empty--inset{margin:12px}
+	#fp_plugin .fp-sidebar .fp-btn{background:transparent;color:var(--fp-sidebar-text);border-color:var(--fp-sidebar-line)}
+	#fp_plugin .fp-sidebar .fp-btn:hover{background:var(--fp-sidebar-active)}
+
+	/* ── JEMBATAN — mempertahankan markup renderer JS yang sekarang ──────────
+	   Sepuluh aturan berikut mengembalikan perilaku yang tertimpa layer di
+	   atas. Tanpa ini: toggle terbaca mati, state terpilih hilang, sel aksi
+	   tabel jadi flex, header kehilangan bar putihnya. */
+
+	/* 1. Toggle lama digerakkan :checked, bukan class .is-active */
+	#fp_plugin .fp-switch{position:relative;display:inline-block;width:38px;height:21px;flex-shrink:0;background:none;border:0;padding:0}
+	#fp_plugin .fp-switch input{opacity:0;width:0;height:0}
+	#fp_plugin .fp-switch .fp-switch-track{position:absolute;cursor:pointer;inset:0;top:0;left:0;width:auto;height:auto;background:var(--fp-line-strong);border-radius:999px;box-shadow:none;transition:.15s}
+	#fp_plugin .fp-switch .fp-switch-track:before{content:"";position:absolute;width:15px;height:15px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+	#fp_plugin .fp-switch input:checked + .fp-switch-track{background:var(--fp-accent)}
+	#fp_plugin .fp-switch input:checked + .fp-switch-track:before{transform:translateX(17px)}
+
+	/* 2. State terpilih: renderer memakai .sel dan .active, layer baru .is-active */
+	#fp_plugin .fp-seg-opt.sel{background:var(--fp-accent);color:var(--fp-on-accent);font-weight:600}
+	#fp_plugin .fp-side-item.active{background:var(--fp-accent);color:var(--fp-on-accent);font-weight:600}
+	#fp_plugin .fp-mode-card.sel{border-color:var(--fp-accent);box-shadow:inset 0 0 0 1px var(--fp-accent);background:var(--fp-accent-bg)}
+
+	/* 3. .fp-actions lama adalah sel tabel, bukan baris tombol */
+	#fp_plugin .fp-table td.fp-actions{display:table-cell;white-space:nowrap;word-break:normal;text-align:right}
+
+	/* 4. Header lama adalah bar putih dengan aksi di kanan */
+	#fp_plugin .fp-header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;background:var(--fp-card);border-bottom:1px solid var(--fp-line)}
+
+	/* 5. Pembungkus tabel lama adalah kartu berbingkai */
+	#fp_plugin .fp-table-wrap{background:var(--fp-card);border:1px solid var(--fp-line);border-radius:var(--fp-radius);overflow:hidden}
+
+	/* 6. Titik status lama mewarisi warna pill induknya */
+	#fp_plugin .fp-status-pill .fp-status-dot{width:7px;height:7px;background:currentColor}
+
+	/* 7. Modal lama memakai head/body/foot yang sudah punya padding sendiri */
+	#fp_plugin .fp-modal-box{padding:0;gap:0;display:flex}
+
+	/* 8. Meter lama menaruh lebar di style inline; jaga tinggi track */
+	#fp_plugin .fp-meter-track{height:7px;border-radius:999px;background:var(--fp-surface)}
+	#fp_plugin .fp-meter-fill.warn{background:var(--fp-warning)}
+	#fp_plugin .fp-meter-fill.crit{background:var(--fp-danger)}
+
+	/* 9. Bar tren lama dibungkus .fp-trend-bar-wrap dengan tinggi inline */
+	#fp_plugin .fp-trend-chart{height:110px;padding-top:6px;border-bottom:0;padding-bottom:0}
+	#fp_plugin .fp-trend-bar{height:auto;max-width:16px;background:var(--fp-accent-soft)}
+
+	/* 10. Kerangka shell lama: sidebar 178px, tinggi mengikuti panel aaPanel */
+	#fp_plugin .fp-shell{grid-template-columns:178px minmax(0,1fr);min-height:560px}
+	#fp_plugin .fp-sidebar{height:auto;padding:14px 0}
+	#fp_plugin .fp-side-item{border-radius:0;padding:10px 16px}
+	/* ══════════════════ AKHIR LAYER v4 ══════════════════ */
+
 </style>
 <div id="fp_plugin">
 	<div style="text-align:center;padding:60px 0;color:#9ca3af;font-size:13px;" id="fp_loading">Memuat status FrankenPHP...</div>
